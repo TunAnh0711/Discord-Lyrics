@@ -11,10 +11,9 @@ Real-time Spotify lyrics synced to your Discord custom status — written in str
   - Supports enhanced LRC word tags (`<mm:ss.xx>`) and automatic proportional word timing interpolation.
   - Real-time word-by-word highlight in the **Now Playing** web dashboard (`100 ms` tick).
   - Configurable **Accumulate** or **Single** word/phrase updates on Discord.
-- **Built-in Discord Anti-Rate-Limit Engine:**
-  - Global minimum update interval (`2000–15000 ms`, default `3500 ms`) coalesces rapid lines automatically.
-  - Rolling 60-second budget cap (`10 requests / minute`).
-  - Proactive `x-ratelimit-remaining` / `x-ratelimit-reset-after` inspection, single in-flight locking, and adaptive `429 retry_after` backoff.
+- **Built-in Discord Anti-Rate-Limit Engine (with Unrestricted Custom Delays):**
+  - Default `3500 ms` update interval and rolling `10 requests / minute` budget cap protect your account automatically.
+  - Delay/interval fields can also be set freely (including `< 2000 ms` or `0 ms`); the dashboard displays a warning reminder while still allowing you to save and run, and real Discord `x-ratelimit-*` / `429 retry_after` cooldowns are always respected.
 - **Localhost-First Security:** Panel binds strictly to `127.0.0.1`, validates `Host` and `Origin` headers, enforces strict `Content-Security-Policy` (`script-src 'self'; style-src 'self'`), uses OAuth `state` CSRF protection, and stores secrets atomically in `config.json` (`0600`).
 
 ## Quick Start

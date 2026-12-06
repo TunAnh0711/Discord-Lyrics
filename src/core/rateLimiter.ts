@@ -23,19 +23,20 @@ export class DiscordRateLimiter {
         return remaining > 0 ? Math.ceil(remaining / 1000) : 0
     }
 
-    public canSend(minGapMs: number): boolean {
+    public canSend(minGapMs: number, options?: { enforceMinuteCap?: boolean }): boolean {
         const nowMs = this.now()
         if (this.inFlight || nowMs < this.blockedUntil) {
             return false
         }
 
+        const enforceMinuteCap = options?.enforceMinuteCap ?? true
         this.recentTimestamps = this.recentTimestamps.filter((ts) => nowMs - ts < ROLLING_WINDOW_MS)
-        if (this.recentTimestamps.length >= MAX_REQUESTS_PER_MINUTE) {
+        if (enforceMinuteCap && this.recentTimestamps.length >= MAX_REQUESTS_PER_MINUTE) {
             return false
         }
 
         const effectiveGap = Math.max(0, minGapMs) + this.adaptivePenaltyMs
-        if (this.lastSentAt > 0 && nowMs - this.lastSentAt < effectiveGap) {
+        if (effectiveGap > 0 && this.lastSentAt > 0 && nowMs - this.lastSentAt < effectiveGap) {
             return false
         }
 

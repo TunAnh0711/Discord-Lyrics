@@ -196,7 +196,7 @@ export function chunkWordSteps(
         return single ? [{ timeMs: line.timeMs, text: single }] : []
     }
 
-    const safeMinGap = Math.max(800, Math.round(minGapMs))
+    const safeMinGap = Math.max(0, Math.round(minGapMs))
     const chunks: { startTimeMs: number; words: string[] }[] = [
         { startTimeMs: words[0].timeMs, words: [words[0].text] }
     ]

@@ -235,6 +235,55 @@ test("DiscordRateLimiter + DiscordStatusClient + LyricsSyncEngine protect agains
         wbwEngine.handleSeek(1000)
         assert.equal(wbwEngine.state.activeText, "")
         assert.deepEqual(wbwEngine.state.activeWords, [])
+
+        // 7. Unrestricted low intervals (< 2000 ms) bypass 10 req/min client cap while still honoring real 429 cooldown
+        requests.length = 0
+        now = 1200000
+        mockStatus = 200
+        mockBody = {}
+        configStore.patch({
+            display: { wordByWord: { enabled: false } },
+            timing: { minUpdateIntervalMs: 0 }
+        })
+        const fastLimiter = new DiscordRateLimiter(() => now)
+        const fastDiscord = new DiscordStatusClient(fastLimiter, () => now)
+        const fastEngine = new LyricsSyncEngine({
+            configStore,
+            spotify,
+            discord: fastDiscord,
+            rateLimiter: fastLimiter,
+            resolver,
+            now: () => now
+        })
+        fastEngine["doc"] = mockDoc
+        fastEngine.state.trackId = "fast-track"
+        fastEngine.state.durationMs = 120000
+        fastEngine.state.isPlaying = true
+        fastEngine.state.hasLyrics = true
+
+        for (let i = 0; i < 12; i++) {
+            fastEngine.state.progressMs = (i + 1) * 1000 + 100
+            fastEngine.tick(0)
+            await new Promise((r) => setImmediate(r))
+            now += 100
+        }
+        assert.equal(requests.length, 12)
+
+        // Real 429 still blocks even when minUpdateIntervalMs = 0
+        mockStatus = 429
+        mockBody = { retry_after: 4 }
+        fastEngine.state.progressMs = 13100
+        fastEngine.tick(0)
+        await new Promise((r) => setImmediate(r))
+        assert.equal(requests.length, 13)
+
+        now += 1000
+        mockStatus = 200
+        mockBody = {}
+        fastEngine.state.progressMs = 14100
+        fastEngine.tick(0)
+        await new Promise((r) => setImmediate(r))
+        assert.equal(requests.length, 13)
     } finally {
         globalThis.fetch = originalFetch
         rmSync(tempDir, { recursive: true, force: true })

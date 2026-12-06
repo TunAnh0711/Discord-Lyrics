@@ -302,10 +302,11 @@ export class LyricsSyncEngine {
                     this.state.activeWords = []
                     this.state.activeWordIndex = -1
 
+                    const gap = config.timing.minUpdateIntervalMs
                     if (
                         config.auth.discordToken &&
                         !this.sentLineTimes.has(line.timeMs) &&
-                        this.rateLimiter.canSend(config.timing.minUpdateIntervalMs)
+                        this.rateLimiter.canSend(gap, { enforceMinuteCap: gap >= 2000 })
                     ) {
                         this.sentLineTimes.add(line.timeMs)
                         const statusText = this.formatStatusText(line.text, line.timeMs)
@@ -319,10 +320,7 @@ export class LyricsSyncEngine {
                 this.state.activeWords = karaoke.words
                 this.state.activeWordIndex = karaoke.activeIndex
 
-                const wordMinGap = Math.max(
-                    config.display.wordByWord.intervalMs,
-                    config.timing.minUpdateIntervalMs
-                )
+                const wordMinGap = config.display.wordByWord.intervalMs
                 const steps = chunkWordSteps(
                     line,
                     nextMs,
@@ -348,7 +346,7 @@ export class LyricsSyncEngine {
                     config.auth.discordToken &&
                     stepKey !== this.lastSentStepKey &&
                     !this.sentStepKeys.has(stepKey) &&
-                    this.rateLimiter.canSend(wordMinGap)
+                    this.rateLimiter.canSend(wordMinGap, { enforceMinuteCap: wordMinGap >= 2000 })
                 ) {
                     this.lastSentStepKey = stepKey
                     this.sentStepKeys.add(stepKey)

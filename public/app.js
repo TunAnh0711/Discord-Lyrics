@@ -33,6 +33,7 @@ const els = {
   wbwPanel: $("wbw-panel"),
   displayWbwStyle: $("display-wbw-style"),
   displayWbwInterval: $("display-wbw-interval"),
+  wbwIntervalWarn: $("wbw-interval-warn"),
   statusPreview: $("status-preview"),
   statusCharCount: $("status-char-count"),
   displayTemplateEnabled: $("display-template-enabled"),
@@ -43,6 +44,7 @@ const els = {
   timingAutoOffset: $("timing-auto-offset"),
   timingSamples: $("timing-samples"),
   timingMinInterval: $("timing-min-interval"),
+  minIntervalWarn: $("min-interval-warn"),
 
   providerLrclib: $("provider-lrclib"),
   providerNetease: $("provider-netease"),
@@ -164,7 +166,30 @@ function applyConfigToForm(next) {
   els.providerNetease.checked = Boolean(next.providers.netease);
   els.providerQqmusic.checked = Boolean(next.providers.qqmusic);
 
+  updateDelayWarnings();
   renderPreview();
+}
+
+function updateDelayWarnings() {
+  const wbwVal = Number(els.displayWbwInterval.value);
+  if (els.displayWbwInterval.value !== "" && Number.isFinite(wbwVal) && wbwVal >= 0 && wbwVal < 2500) {
+    els.wbwIntervalWarn.textContent =
+      `⚠️ Cảnh báo: Độ trễ dưới 2500 ms (hiện tại: ${Math.round(wbwVal)} ms) dễ gặp Discord rate limit (429). Bạn vẫn có thể lưu và sử dụng; hệ thống vẫn tự tôn trọng cooldown nếu Discord trả 429.`;
+    els.wbwIntervalWarn.classList.remove("hidden");
+  } else {
+    els.wbwIntervalWarn.textContent = "";
+    els.wbwIntervalWarn.classList.add("hidden");
+  }
+
+  const minVal = Number(els.timingMinInterval.value);
+  if (els.timingMinInterval.value !== "" && Number.isFinite(minVal) && minVal >= 0 && minVal < 2000) {
+    els.minIntervalWarn.textContent =
+      `⚠️ Cảnh báo: Khoảng cách dưới 2000 ms (hiện tại: ${Math.round(minVal)} ms) sẽ tắt giới hạn 10 req/phút và dễ bị Discord rate limit (429). Bạn vẫn có thể lưu và sử dụng bình thường.`;
+    els.minIntervalWarn.classList.remove("hidden");
+  } else {
+    els.minIntervalWarn.textContent = "";
+    els.minIntervalWarn.classList.add("hidden");
+  }
 }
 
 function buildPreviewText() {
@@ -408,8 +433,13 @@ function bindEvents() {
   els.displayWbwStyle.addEventListener("change", () => {
     void persistPatch({ display: { wordByWord: { style: els.displayWbwStyle.value } } });
   });
+  els.displayWbwInterval.addEventListener("input", updateDelayWarnings);
   els.displayWbwInterval.addEventListener("change", () => {
-    void persistPatch({ display: { wordByWord: { intervalMs: Number(els.displayWbwInterval.value) } } });
+    updateDelayWarnings();
+    const val = Number(els.displayWbwInterval.value);
+    if (Number.isFinite(val)) {
+      void persistPatch({ display: { wordByWord: { intervalMs: Math.max(0, Math.round(val)) } } });
+    }
   });
 
   els.displayTemplateEnabled.addEventListener("change", () => {
@@ -426,7 +456,10 @@ function bindEvents() {
   });
 
   els.timingOffset.addEventListener("change", () => {
-    void persistPatch({ timing: { offsetMs: Number(els.timingOffset.value) } });
+    const val = Number(els.timingOffset.value);
+    if (Number.isFinite(val)) {
+      void persistPatch({ timing: { offsetMs: Math.round(val) } });
+    }
   });
   els.timingAutoOffset.addEventListener("change", () => {
     void persistPatch({ timing: { autoOffset: els.timingAutoOffset.checked } });
@@ -434,8 +467,13 @@ function bindEvents() {
   els.timingSamples.addEventListener("change", () => {
     void persistPatch({ timing: { autoOffsetSamples: Number(els.timingSamples.value) } });
   });
+  els.timingMinInterval.addEventListener("input", updateDelayWarnings);
   els.timingMinInterval.addEventListener("change", () => {
-    void persistPatch({ timing: { minUpdateIntervalMs: Number(els.timingMinInterval.value) } });
+    updateDelayWarnings();
+    const val = Number(els.timingMinInterval.value);
+    if (Number.isFinite(val)) {
+      void persistPatch({ timing: { minUpdateIntervalMs: Math.max(0, Math.round(val)) } });
+    }
   });
 
   els.providerLrclib.addEventListener("change", () => {

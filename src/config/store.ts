@@ -250,9 +250,9 @@ export class ConfigStore {
 
                 const intervalMs = readFiniteNumber(wbw, "intervalMs")
                 if (intervalMs !== undefined) {
-                    const clamped = clampInt(intervalMs, 2500, 8000)
-                    if (this.current.display.wordByWord.intervalMs !== clamped) {
-                        this.current.display.wordByWord.intervalMs = clamped
+                    const normalized = Math.max(0, Math.round(intervalMs))
+                    if (this.current.display.wordByWord.intervalMs !== normalized) {
+                        this.current.display.wordByWord.intervalMs = normalized
                         changed = true
                     }
                 }
@@ -264,9 +264,9 @@ export class ConfigStore {
 
             const offsetMs = readFiniteNumber(timing, "offsetMs")
             if (offsetMs !== undefined) {
-                const clamped = clampInt(offsetMs, -10000, 10000)
-                if (this.current.timing.offsetMs !== clamped) {
-                    this.current.timing.offsetMs = clamped
+                const normalized = Math.round(offsetMs)
+                if (this.current.timing.offsetMs !== normalized) {
+                    this.current.timing.offsetMs = normalized
                     changed = true
                 }
             }
@@ -288,9 +288,9 @@ export class ConfigStore {
 
             const minUpdateIntervalMs = readFiniteNumber(timing, "minUpdateIntervalMs")
             if (minUpdateIntervalMs !== undefined) {
-                const clamped = clampInt(minUpdateIntervalMs, 2000, 15000)
-                if (this.current.timing.minUpdateIntervalMs !== clamped) {
-                    this.current.timing.minUpdateIntervalMs = clamped
+                const normalized = Math.max(0, Math.round(minUpdateIntervalMs))
+                if (this.current.timing.minUpdateIntervalMs !== normalized) {
+                    this.current.timing.minUpdateIntervalMs = normalized
                     changed = true
                 }
             }

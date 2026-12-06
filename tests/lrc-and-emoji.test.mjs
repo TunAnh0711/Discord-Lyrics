@@ -100,6 +100,10 @@ test("deriveWordTimings, chunkWordSteps, and resolveKaraokeState pace words clea
     const single = chunkWordSteps(line, 18000, 180000, "single", 1500)
     assert.equal(single.map((s) => s.text).join(" "), line.text)
 
+    const zeroGap = chunkWordSteps(line, 18000, 180000, "single", 0)
+    assert.equal(zeroGap.length, 6)
+    assert.deepEqual(zeroGap.map((s) => s.text), ["One", "two", "three", "four", "five", "six"])
+
     const karaoke = resolveKaraokeState(line, 18000, 180000, words[2].timeMs + 5)
     assert.equal(karaoke.activeIndex, 2)
 })

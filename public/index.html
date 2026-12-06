@@ -157,10 +157,11 @@
               <label class="field-label" for="display-wbw-interval">Update pace (ms)</label>
               <div class="field-control">
                 <div class="inline-row">
-                  <input id="display-wbw-interval" class="input input-num" type="number" min="2500" max="8000" step="250" />
-                  <span class="help-text">ms (2500 – 8000)</span>
+                  <input id="display-wbw-interval" class="input input-num" type="number" min="0" step="100" />
+                  <span class="help-text">ms (unlimited; ≥ 2500 ms recommended)</span>
                 </div>
                 <small class="help-text">Discord status updates are paced by this gap, while Now Playing highlights every word at 100 ms.</small>
+                <div id="wbw-interval-warn" class="warn-inline hidden"></div>
               </div>
             </div>
           </div>
@@ -204,8 +205,8 @@
             <label class="field-label" for="timing-offset">Sync offset (ms)</label>
             <div class="field-control">
               <div class="inline-row">
-                <input id="timing-offset" class="input input-num" type="number" min="-10000" max="10000" step="50" />
-                <span class="help-text">ms (-10000 to 10000)</span>
+                <input id="timing-offset" class="input input-num" type="number" step="50" />
+                <span class="help-text">ms (positive = earlier, negative = later)</span>
               </div>
             </div>
           </div>
@@ -234,9 +235,10 @@
             </label>
             <div class="field-control">
               <div class="inline-row">
-                <input id="timing-min-interval" class="input input-num" type="number" min="2000" max="15000" step="500" />
-                <span class="help-text">ms (2000 – 15000, plus 10 req/min rolling cap)</span>
+                <input id="timing-min-interval" class="input input-num" type="number" min="0" step="100" />
+                <span class="help-text">ms (unlimited; ≥ 2000 ms keeps 10 req/min protection active)</span>
               </div>
+              <div id="min-interval-warn" class="warn-inline hidden"></div>
             </div>
           </div>
         </section>
