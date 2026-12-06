@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Discord Lyrics Realtime</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="app-header">
+        <div>
+          <h1 class="app-title">Discord Lyrics Realtime</h1>
+          <p class="app-subtitle">Sync live Spotify lyrics to your Discord custom status safely.</p>
+        </div>
+        <div class="header-badges">
+          <span id="sse-badge" class="badge badge-warn">Connecting...</span>
+          <span class="badge badge-muted">v1.0.0</span>
+        </div>
+      </header>
+
+      <main class="sections">
+        <section class="card card-highlight">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">Now Playing</h2>
+              <p id="np-title" class="np-title">Not listening</p>
+              <p id="np-artist" class="np-artist"></p>
+            </div>
+            <div class="action-group">
+              <span id="np-source" class="badge badge-info">Not fetched</span>
+              <button id="btn-pause" class="btn" type="button">Pause Sync</button>
+              <button id="btn-refetch" class="btn" type="button">Refetch Lyrics</button>
+            </div>
+          </div>
+
+          <div class="progress-row">
+            <span id="np-progress-time" class="time-label">0:00</span>
+            <div class="progress-track">
+              <div id="np-progress-fill" class="progress-fill"></div>
+            </div>
+            <span id="np-duration-time" class="time-label">0:00</span>
+          </div>
+
+          <div class="lyric-box">
+            <div class="lyric-row">
+              <span class="lyric-tag">Current</span>
+              <span id="np-current-line" class="lyric-text">Not available</span>
+            </div>
+            <div class="lyric-row lyric-row-muted">
+              <span class="lyric-tag">Next</span>
+              <span id="np-next-line" class="lyric-text">—</span>
+            </div>
+          </div>
+
+          <div id="np-notice" class="notice-banner hidden"></div>
+        </section>
+
+        <section class="card">
+          <h2 class="card-title">Authentication</h2>
+          <p class="card-desc">Credentials stay strictly on your machine in <code>config.json</code>.</p>
+
+          <div class="field-row">
+            <label class="field-label" for="discord-token">Discord token</label>
+            <div class="field-control">
+              <div class="inline-row">
+                <input id="discord-token" class="input grow" type="password" autocomplete="off" placeholder="Paste your Discord user token" />
+                <button id="toggle-discord-token" class="btn btn-subtle" type="button">Show</button>
+                <button id="btn-check-token" class="btn" type="button">Check</button>
+              </div>
+              <small id="token-status-text" class="help-text"></small>
+            </div>
+          </div>
+
+          <div class="field-row">
+            <label class="field-label" for="spotify-client-id">Spotify Client ID</label>
+            <div class="field-control">
+              <input id="spotify-client-id" class="input" type="text" autocomplete="off" placeholder="Your Spotify application Client ID" />
+            </div>
+          </div>
+
+          <div class="field-row">
+            <label class="field-label" for="spotify-client-secret">Spotify Client Secret</label>
+            <div class="field-control">
+              <div class="inline-row">
+                <input id="spotify-client-secret" class="input grow" type="password" autocomplete="off" placeholder="Your Spotify application Client Secret" />
+                <button id="toggle-spotify-secret" class="btn btn-subtle" type="button">Show</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="field-row">
+            <label class="field-label" for="spotify-redirect-uri">Redirect URI</label>
+            <div class="field-control">
+              <input id="spotify-redirect-uri" class="input" type="text" placeholder="http://127.0.0.1:8686/callback" />
+              <small class="help-text">Must match a Redirect URI in your Spotify Developer Dashboard.</small>
+            </div>
+          </div>
+
+          <div class="field-row">
+            <span class="field-label"></span>
+            <div class="field-control">
+              <div class="inline-row">
+                <button id="btn-authorize-spotify" class="btn btn-primary grow" type="button">Authorize Spotify</button>
+                <span id="spotify-auth-badge" class="badge badge-ok hidden">Authorized</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2 class="card-title">Display &amp; Nitro Emoji</h2>
+          <p class="card-desc">Customize your Discord status format, Nitro custom/animated emoji, and karaoke mode.</p>
+
+          <div class="field-row">
+            <label class="field-label" for="display-emoji">
+              Status emoji
+              <button id="btn-emoji-help" class="help-dot" type="button" title="Emoji guide">?</button>
+            </label>
+            <div class="field-control">
+              <input id="display-emoji" class="input" type="text" maxlength="128" placeholder="🎶 or <:name:id> or <a:name:id>" />
+              <small class="help-text">Supports Unicode emojis or Nitro custom/animated emojis (<code>&lt;:name:id&gt;</code>, <code>&lt;a:name:id&gt;</code>, CDN URL, or ID).</small>
+            </div>
+          </div>
+
+          <div class="toggles-col">
+            <label class="checkbox-row">
+              <input id="display-timestamp" type="checkbox" />
+              <span>Show playback timestamp</span>
+            </label>
+            <label class="checkbox-row">
+              <input id="display-prefix" type="checkbox" />
+              <span>Show prefix label ("Song lyrics -")</span>
+            </label>
+            <label class="checkbox-row">
+              <input id="display-clear-pause" type="checkbox" />
+              <span>Clear Discord status when paused or stopped</span>
+            </label>
+            <label class="checkbox-row">
+              <input id="display-wbw-enabled" type="checkbox" />
+              <span>Word-by-word lyrics mode (karaoke / progressive)</span>
+            </label>
+          </div>
+
+          <div id="wbw-panel" class="sub-card hidden">
+            <div class="field-row">
+              <label class="field-label" for="display-wbw-style">Display style</label>
+              <div class="field-control">
+                <select id="display-wbw-style" class="input">
+                  <option value="accumulate">Accumulate — build up words</option>
+                  <option value="single">Single — current word/phrase only</option>
+                </select>
+              </div>
+            </div>
+            <div class="field-row">
+              <label class="field-label" for="display-wbw-interval">Update pace (ms)</label>
+              <div class="field-control">
+                <div class="inline-row">
+                  <input id="display-wbw-interval" class="input input-num" type="number" min="2500" max="8000" step="250" />
+                  <span class="help-text">ms (2500 – 8000)</span>
+                </div>
+                <small class="help-text">Discord status updates are paced by this gap, while Now Playing highlights every word at 100 ms.</small>
+              </div>
+            </div>
+          </div>
+
+          <div class="field-row">
+            <span class="field-label">Live preview</span>
+            <div class="field-control">
+              <div class="preview-wrap">
+                <div id="status-preview" class="preview-pill"></div>
+                <span id="status-char-count" class="help-text">0 / 128</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="divider"></div>
+
+          <label class="checkbox-row">
+            <input id="display-template-enabled" type="checkbox" />
+            <span>Enable custom status template</span>
+          </label>
+
+          <div id="template-panel" class="sub-card hidden">
+            <div class="field-row">
+              <label class="field-label" for="display-template">
+                Template
+                <button id="btn-template-help" class="help-dot" type="button" title="Template variables">?</button>
+              </label>
+              <div class="field-control">
+                <textarea id="display-template" class="input textarea" rows="3" placeholder="[{timestamp}] {lyrics}"></textarea>
+                <small class="help-text">Placeholders: {lyrics}, {next_lyrics}, {title}, {artist}, {timestamp}, {duration}. Cropped to 128 chars.</small>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2 class="card-title">Timing &amp; Rate-Limit Protection</h2>
+          <p class="card-desc">Fine-tune sync timing while protecting your Discord account from 429 rate limits.</p>
+
+          <div class="field-row">
+            <label class="field-label" for="timing-offset">Sync offset (ms)</label>
+            <div class="field-control">
+              <div class="inline-row">
+                <input id="timing-offset" class="input input-num" type="number" min="-10000" max="10000" step="50" />
+                <span class="help-text">ms (-10000 to 10000)</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="toggles-col">
+            <label class="checkbox-row">
+              <input id="timing-auto-offset" type="checkbox" />
+              <span>Enable Auto-Offset (adds measured Discord API latency + 100 ms)</span>
+            </label>
+          </div>
+
+          <div class="field-row">
+            <label class="field-label" for="timing-samples">Auto-offset samples</label>
+            <div class="field-control">
+              <div class="inline-row">
+                <input id="timing-samples" class="input input-num" type="number" min="1" max="50" />
+                <span class="help-text">requests</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="field-row">
+            <label class="field-label" for="timing-min-interval">
+              Min status interval
+              <button id="btn-ratelimit-help" class="help-dot" type="button" title="Rate-limit protection">?</button>
+            </label>
+            <div class="field-control">
+              <div class="inline-row">
+                <input id="timing-min-interval" class="input input-num" type="number" min="2000" max="15000" step="500" />
+                <span class="help-text">ms (2000 – 15000, plus 10 req/min rolling cap)</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2 class="card-title">Lyrics Providers</h2>
+          <p class="card-desc">Enable or disable lyrics providers (queried in order).</p>
+
+          <div class="providers-grid">
+            <label class="checkbox-row">
+              <input id="provider-lrclib" type="checkbox" />
+              <span>LRCLIB</span>
+            </label>
+            <label class="checkbox-row">
+              <input id="provider-netease" type="checkbox" />
+              <span>NetEase Music</span>
+            </label>
+            <label class="checkbox-row">
+              <input id="provider-qqmusic" type="checkbox" />
+              <span>QQMusic</span>
+            </label>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">Lyrics Cache (<span id="cache-count">0</span>)</h2>
+              <p class="card-desc">Inspect or remove cached lyrics files stored in <code>cache/</code>.</p>
+            </div>
+            <div class="action-group">
+              <input id="cache-filter" class="input" type="text" placeholder="Filter songs..." />
+              <button id="btn-cache-refresh" class="btn btn-subtle" type="button">Refresh</button>
+              <button id="btn-cache-clear" class="btn btn-danger" type="button">Clear All</button>
+            </div>
+          </div>
+          <div id="cache-list" class="cache-list"></div>
+        </section>
+      </main>
+    </div>
+
+    <dialog id="info-dialog" class="info-dialog">
+      <div class="dialog-head">
+        <strong id="dialog-title">Info</strong>
+        <button id="dialog-close" class="btn btn-subtle" type="button">Close</button>
+      </div>
+      <div id="dialog-body" class="dialog-body"></div>
+    </dialog>
+  </body>
+</html>

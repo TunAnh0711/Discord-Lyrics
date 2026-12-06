@@ -1,0 +1,33 @@
+{
+  "auth": {
+    "discordToken": "",
+    "spotifyClientId": "",
+    "spotifyClientSecret": "",
+    "redirectUri": "http://127.0.0.1:8686/callback",
+    "refreshToken": ""
+  },
+  "display": {
+    "showTimestamp": true,
+    "showPrefix": true,
+    "clearOnPause": true,
+    "emoji": "🎶",
+    "templateEnabled": false,
+    "template": "[{timestamp}] {lyrics}",
+    "wordByWord": {
+      "enabled": false,
+      "style": "accumulate",
+      "intervalMs": 3500
+    }
+  },
+  "timing": {
+    "offsetMs": 500,
+    "autoOffset": true,
+    "autoOffsetSamples": 3,
+    "minUpdateIntervalMs": 3500
+  },
+  "providers": {
+    "lrclib": true,
+    "netease": true,
+    "qqmusic": true
+  }
+}
