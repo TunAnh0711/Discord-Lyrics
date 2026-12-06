@@ -8,7 +8,7 @@ import { ConfigStore } from "../dist/config/store.js"
 import { SafeLyricCache, sanitizeTrackFileName, safeCacheFilePath } from "../dist/lyrics/cache.js"
 import { LyricResolver } from "../dist/lyrics/resolver.js"
 
-test("SafeLyricCache sanitizes filenames, rejects path traversal, and manages entries", async () => {
+test("SafeLyricCache sanitizes filenames, rejects path traversal, persists per-track offset, and manages entries", async () => {
     const tempDir = mkdtempSync(join(tmpdir(), "dl-cache-"))
     try {
         assert.equal(
@@ -56,13 +56,23 @@ test("SafeLyricCache sanitizes filenames, rejects path traversal, and manages en
         const first = await resolver.resolve("Track:1", "Artist/2")
         assert.equal(disabledCalled, false)
         assert.equal(first.source, "QQMusic")
+        assert.equal(first.trackOffsetMs, 0)
         assert.equal(first.doc?.lines.length, 1)
+
+        assert.equal(cache.setOffset("Track:1", "Artist/2", -450), true)
+        assert.equal(cache.setOffset("Missing", "Track", 100), false)
 
         const second = await resolver.resolve("Track:1", "Artist/2")
         assert.equal(second.source, "Cache (QQMusic)")
+        assert.equal(second.trackOffsetMs, -450)
+
+        // Refetch preserves per-track offset
+        const refetched = await resolver.resolve("Track:1", "Artist/2", { forceRefresh: true })
+        assert.equal(refetched.trackOffsetMs, -450)
 
         const entries = cache.list()
         assert.equal(entries.length, 1)
+        assert.equal(entries[0].offsetMs, -450)
         assert.equal(cache.deleteFile("../config.json"), false)
         assert.equal(cache.deleteFile(entries[0].fileName), true)
         assert.equal(cache.list().length, 0)
@@ -75,20 +85,22 @@ test("SafeLyricCache sanitizes filenames, rejects path traversal, and manages en
     }
 })
 
-test("ConfigStore blocks prototype pollution, allows unrestricted delays >= 0, and persists atomically", () => {
+test("ConfigStore blocks prototype pollution, uses sync-friendly defaults, allows unrestricted delays >= 0, and persists atomically", () => {
     const tempDir = mkdtempSync(join(tmpdir(), "dl-cfg-"))
     try {
         const cfgPath = join(tempDir, "config.json")
         const store = new ConfigStore(cfgPath)
 
+        const defaults = store.snapshot()
+        assert.equal(defaults.timing.offsetMs, 0)
+        assert.equal(defaults.timing.minUpdateIntervalMs, 0)
+        assert.equal(defaults.timing.autoOffset, true)
+
         const malicious = JSON.parse(JSON.stringify({
             __proto__: { polluted: true },
             constructor: { prototype: { polluted: true } },
             auth: { discordToken: '"my-secret-token"' },
-            display: {
-                emoji: "x".repeat(200),
-                wordByWord: { enabled: true, style: "bad-style", intervalMs: 300 }
-            },
+            display: { emoji: "x".repeat(200) },
             timing: { offsetMs: -30000, autoOffsetSamples: -3, minUpdateIntervalMs: 500 }
         }))
 
@@ -98,25 +110,15 @@ test("ConfigStore blocks prototype pollution, allows unrestricted delays >= 0, a
         const snap = store.snapshot()
         assert.equal(snap.auth.discordToken, "my-secret-token")
         assert.equal(snap.display.emoji.length, 128)
-        assert.equal(snap.display.wordByWord.style, "accumulate")
-        assert.equal(snap.display.wordByWord.intervalMs, 300)
         assert.equal(snap.timing.offsetMs, -30000)
         assert.equal(snap.timing.autoOffsetSamples, 1)
         assert.equal(snap.timing.minUpdateIntervalMs, 500)
 
-        store.patch({
-            display: { wordByWord: { intervalMs: -50 } },
-            timing: { offsetMs: 30000, minUpdateIntervalMs: -10 }
-        })
-        assert.equal(store.snapshot().display.wordByWord.intervalMs, 0)
+        store.patch({ timing: { offsetMs: 30000, minUpdateIntervalMs: -10 } })
         assert.equal(store.snapshot().timing.offsetMs, 30000)
         assert.equal(store.snapshot().timing.minUpdateIntervalMs, 0)
 
-        store.patch({
-            display: { wordByWord: { intervalMs: 20000 } },
-            timing: { minUpdateIntervalMs: 60000 }
-        })
-        assert.equal(store.snapshot().display.wordByWord.intervalMs, 20000)
+        store.patch({ timing: { minUpdateIntervalMs: 60000 } })
         assert.equal(store.snapshot().timing.minUpdateIntervalMs, 60000)
 
         store.save()
@@ -124,8 +126,7 @@ test("ConfigStore blocks prototype pollution, allows unrestricted delays >= 0, a
         const reloaded = new ConfigStore(cfgPath)
         const loadedSnap = reloaded.load()
         assert.equal(loadedSnap.auth.discordToken, "my-secret-token")
-        assert.equal(loadedSnap.display.wordByWord.enabled, true)
-        assert.equal(loadedSnap.display.wordByWord.intervalMs, 20000)
+        assert.equal(loadedSnap.timing.minUpdateIntervalMs, 60000)
     } finally {
         rmSync(tempDir, { recursive: true, force: true })
     }

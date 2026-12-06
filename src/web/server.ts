@@ -260,7 +260,11 @@ export function startWebServer(
             const changed = deps.configStore.patch(body.data)
             if (changed) {
                 deps.configStore.save()
+                if (body.data && typeof body.data === "object" && "timing" in body.data) {
+                    deps.engine.resyncCurrentPosition()
+                }
                 broadcastSse("config", deps.configStore.snapshot())
+                broadcastSse("state", deps.engine.getSnapshot())
             }
             sendJson(res, 200, deps.configStore.snapshot())
             return
@@ -385,6 +389,48 @@ export function startWebServer(
                 ok,
                 lyricsSource: snapshot.lyricsSource,
                 hasLyrics: snapshot.hasLyrics
+            })
+            return
+        }
+
+        if (method === "POST" && pathname === "/api/control/track-offset") {
+            const body = await readJsonBody(req)
+            if (!body.ok) {
+                sendJson(res, body.status, { error: body.error })
+                return
+            }
+
+            const payload = (body.data && typeof body.data === "object" ? body.data : {}) as {
+                offsetMs?: unknown
+                deltaMs?: unknown
+            }
+
+            if (typeof payload.deltaMs === "number" && Number.isFinite(payload.deltaMs)) {
+                deps.engine.adjustTrackOffset(payload.deltaMs)
+            } else if (typeof payload.offsetMs === "number" && Number.isFinite(payload.offsetMs)) {
+                deps.engine.setTrackOffset(payload.offsetMs)
+            } else {
+                sendJson(res, 400, { error: "deltaMs or offsetMs must be a finite number" })
+                return
+            }
+
+            const snapshot = deps.engine.getSnapshot()
+            broadcastSse("state", snapshot)
+            sendJson(res, 200, {
+                ok: true,
+                trackOffsetMs: snapshot.trackOffsetMs,
+                effectiveOffsetMs: snapshot.effectiveOffsetMs
+            })
+            return
+        }
+
+        if (method === "POST" && pathname === "/api/control/snap-next") {
+            const result = deps.engine.snapNextLineNow()
+            const snapshot = deps.engine.getSnapshot()
+            broadcastSse("state", snapshot)
+            sendJson(res, 200, {
+                ...result,
+                effectiveOffsetMs: snapshot.effectiveOffsetMs
             })
             return
         }

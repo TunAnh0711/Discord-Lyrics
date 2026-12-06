@@ -12,7 +12,7 @@ import { SafeLyricCache } from "../dist/lyrics/cache.js"
 import { LyricResolver } from "../dist/lyrics/resolver.js"
 import { LyricsSyncEngine } from "../dist/core/syncEngine.js"
 
-test("DiscordRateLimiter + DiscordStatusClient + LyricsSyncEngine protect against 429 and support Nitro emoji + word-by-word", async () => {
+test("LyricsSyncEngine combines autoOffset + globalOffsetMs + trackOffsetMs, persists calibration, and enforces rate-limit rules", async () => {
     const tempDir = mkdtempSync(join(tmpdir(), "dl-rl-"))
     const originalFetch = globalThis.fetch
 
@@ -26,8 +26,8 @@ test("DiscordRateLimiter + DiscordStatusClient + LyricsSyncEngine protect agains
                 emoji: "<a:az_music:123456789012345678>"
             },
             timing: {
-                autoOffset: false,
-                offsetMs: 0,
+                autoOffset: true,
+                offsetMs: 200,
                 minUpdateIntervalMs: 3500
             }
         })
@@ -69,6 +69,8 @@ test("DiscordRateLimiter + DiscordStatusClient + LyricsSyncEngine protect agains
                 text: `Line ${i + 1}`
             }))
         }
+        cache.set("Song", "Artist", mockDoc, "LRCLIB")
+
         const resolver = new LyricResolver(
             cache,
             [{ id: "lrclib", displayName: "LRCLIB", fetchLyrics: async () => mockDoc }],
@@ -81,10 +83,16 @@ test("DiscordRateLimiter + DiscordStatusClient + LyricsSyncEngine protect agains
             discord,
             rateLimiter,
             resolver,
+            cache,
             now: () => now
         })
 
-        // Inject loaded doc directly to test tick pacing deterministically
+        // Verify additive timing: autoDelayMs (350 initial) + globalOffsetMs (200) + trackOffsetMs (0) = 550
+        const initSnap = engine.getSnapshot()
+        assert.equal(initSnap.autoDelayMs, 350)
+        assert.equal(initSnap.globalOffsetMs, 200)
+        assert.equal(initSnap.effectiveOffsetMs, 550)
+
         engine["doc"] = mockDoc
         engine.state.trackId = "track-1"
         engine.state.trackTitle = "Song"
@@ -93,8 +101,8 @@ test("DiscordRateLimiter + DiscordStatusClient + LyricsSyncEngine protect agains
         engine.state.isPlaying = true
         engine.state.hasLyrics = true
 
-        // 1. First line sends with Nitro animated emoji_id & emoji_name
-        engine.state.progressMs = 1100
+        // 1. First line sends with Nitro animated emoji_id & emoji_name (500 + 550 = 1050 > 1000)
+        engine.state.progressMs = 500
         engine.tick(0)
         await new Promise((r) => setImmediate(r))
         assert.equal(requests.length, 1)
@@ -104,69 +112,93 @@ test("DiscordRateLimiter + DiscordStatusClient + LyricsSyncEngine protect agains
 
         // 2. Rapid line within 3500ms is coalesced locally without hitting Discord
         now += 1500
-        engine.state.progressMs = 2600
+        engine.state.progressMs = 2000
         engine.tick(0)
         await new Promise((r) => setImmediate(r))
         assert.equal(requests.length, 1)
         assert.equal(engine.state.activeText, "Line 2")
 
         now += 2100
-        engine.state.progressMs = 4700
+        engine.state.progressMs = 4000
         engine.tick(0)
         await new Promise((r) => setImmediate(r))
         assert.equal(requests.length, 2)
         assert.equal(requests[1].text, "Line 4")
 
-        // 3. Proactive x-ratelimit-remaining: 0 pauses for reset-after + 500ms
+        // 3. Per-track offset adjustment persists to SafeLyricCache and resyncs immediately
         now += 4000
-        mockHeaders = { "x-ratelimit-remaining": "0", "x-ratelimit-reset-after": "10" }
-        engine.state.progressMs = 5700
-        engine.tick(0)
+        const adjusted = engine.adjustTrackOffset(1000)
+        assert.equal(adjusted, 1000)
+        assert.equal(cache.get("Song", "Artist")?.offsetMs, 1000)
         await new Promise((r) => setImmediate(r))
         assert.equal(requests.length, 3)
+
+        // 4. snapNextLineNow aligns upcoming line immediately and persists computed offset
+        now += 4000
+        engine.state.progressMs = 5000
+        engine.tick(0) // sets nextLine
+        const nextLineTime = engine.state.nextLine.timeMs
+        const snapRes = engine.snapNextLineNow()
+        assert.equal(snapRes.ok, true)
+        assert.equal(cache.get("Song", "Artist")?.offsetMs, snapRes.trackOffsetMs)
+        assert.equal(engine.state.currentLine?.timeMs, nextLineTime)
+
+        // 5. Proactive x-ratelimit-remaining: 0 pauses for reset-after + 500ms
+        now += 4000
+        configStore.patch({ timing: { autoOffset: false, offsetMs: 0 } })
+        engine.setTrackOffset(0)
+        await new Promise((r) => setImmediate(r))
+        const beforeProactive = requests.length
+
+        now += 4000
+        mockHeaders = { "x-ratelimit-remaining": "0", "x-ratelimit-reset-after": "10" }
+        engine.state.progressMs = 9500
+        engine.tick(0)
+        await new Promise((r) => setImmediate(r))
+        assert.equal(requests.length, beforeProactive + 1)
 
         now += 8000
         mockHeaders = {}
-        engine.state.progressMs = 6700
+        engine.state.progressMs = 10500
         engine.tick(0)
         await new Promise((r) => setImmediate(r))
-        assert.equal(requests.length, 3)
+        assert.equal(requests.length, beforeProactive + 1)
 
         now += 3000
-        engine.state.progressMs = 7700
+        engine.state.progressMs = 11500
         engine.tick(0)
         await new Promise((r) => setImmediate(r))
-        assert.equal(requests.length, 4)
+        assert.equal(requests.length, beforeProactive + 2)
 
-        // 4. HTTP 429 triggers retry_after + 2s cooldown, blocks clearStatus(), and clears notice afterward
+        // 6. HTTP 429 triggers retry_after + 2s cooldown, blocks clearStatus(), and clears notice afterward
         now += 4000
         mockStatus = 429
         mockBody = { retry_after: 5 }
-        engine.state.progressMs = 8700
+        engine.state.progressMs = 12500
         engine.tick(0)
         await new Promise((r) => setImmediate(r))
-        assert.equal(requests.length, 5)
+        assert.equal(requests.length, beforeProactive + 3)
         assert.match(engine.state.notice, /Discord rate limited/)
 
         assert.equal(await discord.clearStatus("test-discord-token"), false)
-        assert.equal(requests.length, 5)
+        assert.equal(requests.length, beforeProactive + 3)
 
         now += 5000
         mockStatus = 200
         mockBody = {}
-        engine.state.progressMs = 9700
+        engine.state.progressMs = 13500
         engine.tick(0)
         await new Promise((r) => setImmediate(r))
-        assert.equal(requests.length, 5)
+        assert.equal(requests.length, beforeProactive + 3)
 
         now += 2500
-        engine.state.progressMs = 10700
+        engine.state.progressMs = 14500
         engine.tick(0)
         await new Promise((r) => setImmediate(r))
-        assert.equal(requests.length, 6)
+        assert.equal(requests.length, beforeProactive + 4)
         assert.equal(engine.state.notice, "")
 
-        // 5. Rolling 10 req/min cap
+        // 7. Rolling 10 req/min cap when minUpdateIntervalMs >= 2000
         requests.length = 0
         now = 500000
         const capLimiter = new DiscordRateLimiter(() => now)
@@ -182,69 +214,12 @@ test("DiscordRateLimiter + DiscordStatusClient + LyricsSyncEngine protect agains
         now = 561000
         assert.equal(capLimiter.canSend(3500), true)
 
-        // 6. Word-by-word accumulate mode + seek reset
-        requests.length = 0
-        now = 900000
-        configStore.patch({
-            display: { wordByWord: { enabled: true, style: "accumulate", intervalMs: 2500 } },
-            timing: { minUpdateIntervalMs: 2000 }
-        })
-        const wbwLimiter = new DiscordRateLimiter(() => now)
-        const wbwDiscord = new DiscordStatusClient(wbwLimiter, () => now)
-        const wbwEngine = new LyricsSyncEngine({
-            configStore,
-            spotify,
-            discord: wbwDiscord,
-            rateLimiter: wbwLimiter,
-            resolver,
-            now: () => now
-        })
-        const wbwDoc = {
-            lines: [
-                {
-                    timeMs: 1000,
-                    text: "Hello my world",
-                    words: [
-                        { timeMs: 1000, text: "Hello" },
-                        { timeMs: 3600, text: "my" },
-                        { timeMs: 6200, text: "world" }
-                    ]
-                },
-                { timeMs: 10000, text: "End" }
-            ]
-        }
-        wbwEngine["doc"] = wbwDoc
-        wbwEngine.state.trackId = "t2"
-        wbwEngine.state.durationMs = 20000
-        wbwEngine.state.isPlaying = true
-        wbwEngine.state.hasLyrics = true
-
-        wbwEngine.state.progressMs = 1100
-        wbwEngine.tick(0)
-        await new Promise((r) => setImmediate(r))
-        assert.equal(requests.length, 1)
-        assert.equal(requests[0].text, "Hello")
-
-        now += 2600
-        wbwEngine.state.progressMs = 3700
-        wbwEngine.tick(0)
-        await new Promise((r) => setImmediate(r))
-        assert.equal(requests.length, 2)
-        assert.equal(requests[1].text, "Hello my")
-
-        wbwEngine.handleSeek(1000)
-        assert.equal(wbwEngine.state.activeText, "")
-        assert.deepEqual(wbwEngine.state.activeWords, [])
-
-        // 7. Unrestricted low intervals (< 2000 ms) bypass 10 req/min client cap while still honoring real 429 cooldown
+        // 8. Unrestricted 0 ms mode bypasses 10 req/min cap while honoring real 429 cooldown
         requests.length = 0
         now = 1200000
         mockStatus = 200
         mockBody = {}
-        configStore.patch({
-            display: { wordByWord: { enabled: false } },
-            timing: { minUpdateIntervalMs: 0 }
-        })
+        configStore.patch({ timing: { minUpdateIntervalMs: 0, autoOffset: false, offsetMs: 0 } })
         const fastLimiter = new DiscordRateLimiter(() => now)
         const fastDiscord = new DiscordStatusClient(fastLimiter, () => now)
         const fastEngine = new LyricsSyncEngine({
@@ -253,6 +228,7 @@ test("DiscordRateLimiter + DiscordStatusClient + LyricsSyncEngine protect agains
             discord: fastDiscord,
             rateLimiter: fastLimiter,
             resolver,
+            cache,
             now: () => now
         })
         fastEngine["doc"] = mockDoc
@@ -269,7 +245,6 @@ test("DiscordRateLimiter + DiscordStatusClient + LyricsSyncEngine protect agains
         }
         assert.equal(requests.length, 12)
 
-        // Real 429 still blocks even when minUpdateIntervalMs = 0
         mockStatus = 429
         mockBody = { retry_after: 4 }
         fastEngine.state.progressMs = 13100

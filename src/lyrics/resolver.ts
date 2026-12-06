@@ -5,6 +5,7 @@ import { LyricDocument, LyricProvider } from "./types.js"
 export interface ResolvedLyrics {
     doc: LyricDocument | null
     source: string
+    trackOffsetMs: number
 }
 
 export class LyricResolver {
@@ -31,30 +32,33 @@ export class LyricResolver {
         options?: { forceRefresh?: boolean }
     ): Promise<ResolvedLyrics> {
         if (!title || !artist) {
-            return { doc: null, source: "Not fetched" }
+            return { doc: null, source: "Not fetched", trackOffsetMs: 0 }
         }
 
-        if (!options?.forceRefresh) {
-            const cached = this.cache.get(title, artist)
-            if (cached && cached.lines.length > 0) {
-                return {
-                    doc: { lines: cached.lines },
-                    source: `Cache (${cached.provider})`
-                }
+        const existing = this.cache.get(title, artist)
+
+        if (!options?.forceRefresh && existing && existing.lines.length > 0) {
+            return {
+                doc: { lines: existing.lines },
+                source: `Cache (${existing.provider})`,
+                trackOffsetMs: existing.offsetMs ?? 0
             }
         }
 
+        const preservedOffset = existing?.offsetMs ?? 0
         const enabled = this.getEnabledProviders()
+
         for (const provider of this.providers) {
             if (!enabled[provider.id]) continue
 
             try {
                 const doc = await provider.fetchLyrics(title, artist)
                 if (doc && Array.isArray(doc.lines) && doc.lines.length > 0) {
-                    this.cache.set(title, artist, doc, provider.displayName)
+                    this.cache.set(title, artist, doc, provider.displayName, preservedOffset)
                     return {
                         doc,
-                        source: provider.displayName
+                        source: provider.displayName,
+                        trackOffsetMs: preservedOffset
                     }
                 }
             } catch (err) {
@@ -62,6 +66,6 @@ export class LyricResolver {
             }
         }
 
-        return { doc: null, source: "Not found" }
+        return { doc: null, source: "Not found", trackOffsetMs: preservedOffset }
     }
 }

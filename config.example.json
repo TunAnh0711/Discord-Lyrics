@@ -12,18 +12,13 @@
     "clearOnPause": true,
     "emoji": "🎶",
     "templateEnabled": false,
-    "template": "[{timestamp}] {lyrics}",
-    "wordByWord": {
-      "enabled": false,
-      "style": "accumulate",
-      "intervalMs": 3500
-    }
+    "template": "[{timestamp}] {lyrics}"
   },
   "timing": {
-    "offsetMs": 500,
+    "offsetMs": 0,
     "autoOffset": true,
     "autoOffsetSamples": 3,
-    "minUpdateIntervalMs": 3500
+    "minUpdateIntervalMs": 0
   },
   "providers": {
     "lrclib": true,

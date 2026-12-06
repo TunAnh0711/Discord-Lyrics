@@ -22,7 +22,7 @@ async function startTestServer() {
     const spotify = new SpotifyClient(configStore)
     const cache = new SafeLyricCache(join(tempDir, "cache"))
     const resolver = new LyricResolver(cache, [], () => configStore.snapshot().providers)
-    const engine = new LyricsSyncEngine({ configStore, spotify, discord, rateLimiter, resolver })
+    const engine = new LyricsSyncEngine({ configStore, spotify, discord, rateLimiter, resolver, cache })
 
     const handle = startWebServer(
         { configStore, spotify, discord, cache, engine },
@@ -37,6 +37,7 @@ async function startTestServer() {
     const addr = handle.server.address()
     return {
         addr,
+        engine,
         baseUrl: `http://127.0.0.1:${addr.port}`,
         cleanup: async () => {
             await handle.close()
@@ -64,7 +65,7 @@ test("Web server binds strictly to 127.0.0.1 and enforces CSP + security headers
     }
 })
 
-test("Web server blocks DNS rebinding, cross-origin CSRF, missing OAuth state, and cache traversal; serves state & SSE", async () => {
+test("Web server blocks DNS rebinding, cross-origin CSRF, missing OAuth state, and cache traversal; serves calibration APIs & SSE", async () => {
     const ctx = await startTestServer()
     try {
         // 1. DNS rebinding via spoofed Host header
@@ -87,7 +88,7 @@ test("Web server blocks DNS rebinding, cross-origin CSRF, missing OAuth state, a
         })
         assert.equal(hostStatus, 403)
 
-        // 2. Cross-origin POST blocked
+        // 2. Cross-origin POST blocked (pause & track-offset)
         const csrfRes = await fetch(`${ctx.baseUrl}/api/control/pause`, {
             method: "POST",
             headers: {
@@ -97,6 +98,16 @@ test("Web server blocks DNS rebinding, cross-origin CSRF, missing OAuth state, a
             body: JSON.stringify({ paused: true })
         })
         assert.equal(csrfRes.status, 403)
+
+        const offsetCsrfRes = await fetch(`${ctx.baseUrl}/api/control/track-offset`, {
+            method: "POST",
+            headers: {
+                "Origin": "https://evil.example",
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ deltaMs: 250 })
+        })
+        assert.equal(offsetCsrfRes.status, 403)
 
         // 3. OAuth callback without valid state blocked
         const cbRes = await fetch(`${ctx.baseUrl}/callback?code=abc`)
@@ -109,13 +120,44 @@ test("Web server blocks DNS rebinding, cross-origin CSRF, missing OAuth state, a
         })
         assert.equal(travRes.status, 400)
 
-        // 5. Valid /api/state
+        // 5. Valid /api/state includes timing calibration fields
         const stateRes = await fetch(`${ctx.baseUrl}/api/state`)
         assert.equal(stateRes.status, 200)
         const stateJson = await stateRes.json()
         assert.equal(typeof stateJson.isPlaying, "boolean")
+        assert.equal(typeof stateJson.autoDelayMs, "number")
+        assert.equal(typeof stateJson.trackOffsetMs, "number")
+        assert.equal(typeof stateJson.effectiveOffsetMs, "number")
 
-        // 6. SSE /api/events sends initial config + state events
+        // 6. Track offset adjustment & snap-next endpoints work with CSRF header
+        const nudgeRes = await fetch(`${ctx.baseUrl}/api/control/track-offset`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-Requested-With": "DiscordLyricsUI"
+            },
+            body: JSON.stringify({ deltaMs: 250 })
+        })
+        assert.equal(nudgeRes.status, 200)
+        const nudgeJson = await nudgeRes.json()
+        assert.equal(nudgeJson.trackOffsetMs, 250)
+
+        ctx.engine.state.nextLine = { timeMs: 12000, text: "Upcoming line" }
+        ctx.engine.state.progressMs = 10000
+        const snapRes = await fetch(`${ctx.baseUrl}/api/control/snap-next`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-Requested-With": "DiscordLyricsUI"
+            },
+            body: JSON.stringify({})
+        })
+        assert.equal(snapRes.status, 200)
+        const snapJson = await snapRes.json()
+        assert.equal(snapJson.ok, true)
+        assert.equal(typeof snapJson.trackOffsetMs, "number")
+
+        // 7. SSE /api/events sends initial config + state events
         const controller = new AbortController()
         const sseRes = await fetch(`${ctx.baseUrl}/api/events`, { signal: controller.signal })
         assert.equal(sseRes.status, 200)

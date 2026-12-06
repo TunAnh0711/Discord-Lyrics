@@ -6,8 +6,13 @@ export interface CacheEntryMeta {
     fileName: string
     provider: string
     lineCount: number
+    offsetMs: number
     sizeBytes: number
     updatedAtMs: number
+}
+
+function normalizeOffset(value: unknown): number {
+    return typeof value === "number" && Number.isFinite(value) ? Math.round(value) : 0
 }
 
 export function sanitizeTrackFileName(title: string, artist: string): string {
@@ -53,7 +58,11 @@ export class SafeLyricCache {
         try {
             const parsed = JSON.parse(readFileSync(target, "utf-8")) as CachedLyricDocument
             if (parsed && Array.isArray(parsed.lines) && parsed.lines.length > 0) {
-                return parsed
+                return {
+                    lines: parsed.lines,
+                    provider: typeof parsed.provider === "string" ? parsed.provider : "Unknown",
+                    offsetMs: normalizeOffset(parsed.offsetMs)
+                }
             }
         } catch {
             // Ignore corrupted cache entry
@@ -62,7 +71,13 @@ export class SafeLyricCache {
         return null
     }
 
-    public set(title: string, artist: string, doc: LyricDocument, provider: string): void {
+    public set(
+        title: string,
+        artist: string,
+        doc: LyricDocument,
+        provider: string,
+        offsetMs?: number
+    ): void {
         if (!doc || !Array.isArray(doc.lines) || doc.lines.length === 0) return
 
         const fileName = sanitizeTrackFileName(title, artist)
@@ -73,11 +88,35 @@ export class SafeLyricCache {
             mkdirSync(this.cacheDir, { recursive: true })
         }
 
+        const existingOffset = offsetMs !== undefined
+            ? normalizeOffset(offsetMs)
+            : (this.get(title, artist)?.offsetMs ?? 0)
+
         const payload: CachedLyricDocument = {
             lines: doc.lines,
-            provider
+            provider,
+            offsetMs: existingOffset
         }
         writeFileSync(target, JSON.stringify(payload), "utf-8")
+    }
+
+    public setOffset(title: string, artist: string, offsetMs: number): boolean {
+        if (!title || !artist || !Number.isFinite(offsetMs)) return false
+
+        const existing = this.get(title, artist)
+        if (!existing) return false
+
+        const fileName = sanitizeTrackFileName(title, artist)
+        const target = safeCacheFilePath(this.cacheDir, fileName)
+        if (!target) return false
+
+        const payload: CachedLyricDocument = {
+            lines: existing.lines,
+            provider: existing.provider,
+            offsetMs: Math.round(offsetMs)
+        }
+        writeFileSync(target, JSON.stringify(payload), "utf-8")
+        return true
     }
 
     public list(): CacheEntryMeta[] {
@@ -96,6 +135,7 @@ export class SafeLyricCache {
                     fileName: item.name,
                     provider: typeof parsed.provider === "string" ? parsed.provider : "Unknown",
                     lineCount: Array.isArray(parsed.lines) ? parsed.lines.length : 0,
+                    offsetMs: normalizeOffset(parsed.offsetMs),
                     sizeBytes: stats.size,
                     updatedAtMs: stats.mtimeMs
                 })

@@ -13,6 +13,11 @@ const els = {
   npNotice: $("np-notice"),
   btnPause: $("btn-pause"),
   btnRefetch: $("btn-refetch"),
+  syncTrackOffset: $("sync-track-offset"),
+  syncAutoDelay: $("sync-auto-delay"),
+  syncTotalLead: $("sync-total-lead"),
+  btnSnapNext: $("btn-snap-next"),
+  snapFeedback: $("snap-feedback"),
 
   discordToken: $("discord-token"),
   toggleDiscordToken: $("toggle-discord-token"),
@@ -29,11 +34,6 @@ const els = {
   displayTimestamp: $("display-timestamp"),
   displayPrefix: $("display-prefix"),
   displayClearPause: $("display-clear-pause"),
-  displayWbwEnabled: $("display-wbw-enabled"),
-  wbwPanel: $("wbw-panel"),
-  displayWbwStyle: $("display-wbw-style"),
-  displayWbwInterval: $("display-wbw-interval"),
-  wbwIntervalWarn: $("wbw-interval-warn"),
   statusPreview: $("status-preview"),
   statusCharCount: $("status-char-count"),
   displayTemplateEnabled: $("display-template-enabled"),
@@ -79,6 +79,11 @@ function formatClock(seconds) {
   const mins = Math.floor(safe / 60);
   const secs = safe % 60;
   return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
+function formatSignedMs(ms) {
+  const rounded = Math.round(Number(ms) || 0);
+  return `${rounded >= 0 ? "+" : ""}${rounded} ms`;
 }
 
 function parseEmojiClient(raw, fallback = "🎶") {
@@ -130,6 +135,18 @@ async function persistPatch(patch) {
   }
 }
 
+function updateDelayWarnings() {
+  const minVal = Number(els.timingMinInterval.value);
+  if (els.timingMinInterval.value !== "" && Number.isFinite(minVal) && minVal > 0 && minVal < 2000) {
+    els.minIntervalWarn.textContent =
+      `⚠️ Khoảng cách ${Math.round(minVal)} ms (< 2000 ms) sẽ tắt giới hạn 10 req/phút; với bài rap nhanh có thể gặp Discord rate limit (429).`;
+    els.minIntervalWarn.classList.remove("hidden");
+  } else {
+    els.minIntervalWarn.textContent = "";
+    els.minIntervalWarn.classList.add("hidden");
+  }
+}
+
 function applyConfigToForm(next) {
   config = next;
 
@@ -144,12 +161,6 @@ function applyConfigToForm(next) {
   els.displayPrefix.checked = Boolean(next.display.showPrefix);
   els.displayClearPause.checked = Boolean(next.display.clearOnPause);
 
-  const wbw = next.display.wordByWord;
-  els.displayWbwEnabled.checked = Boolean(wbw.enabled);
-  els.wbwPanel.classList.toggle("hidden", !wbw.enabled);
-  els.displayWbwStyle.value = wbw.style === "single" ? "single" : "accumulate";
-  els.displayWbwInterval.value = String(wbw.intervalMs ?? 3500);
-
   const tplEnabled = Boolean(next.display.templateEnabled);
   els.displayTemplateEnabled.checked = tplEnabled;
   els.templatePanel.classList.toggle("hidden", !tplEnabled);
@@ -157,10 +168,10 @@ function applyConfigToForm(next) {
   els.displayPrefix.disabled = tplEnabled;
   els.displayTemplate.value = next.display.template || "";
 
-  els.timingOffset.value = String(next.timing.offsetMs ?? 500);
+  els.timingOffset.value = String(next.timing.offsetMs ?? 0);
   els.timingAutoOffset.checked = Boolean(next.timing.autoOffset);
   els.timingSamples.value = String(next.timing.autoOffsetSamples ?? 3);
-  els.timingMinInterval.value = String(next.timing.minUpdateIntervalMs ?? 3500);
+  els.timingMinInterval.value = String(next.timing.minUpdateIntervalMs ?? 0);
 
   els.providerLrclib.checked = Boolean(next.providers.lrclib);
   els.providerNetease.checked = Boolean(next.providers.netease);
@@ -170,34 +181,10 @@ function applyConfigToForm(next) {
   renderPreview();
 }
 
-function updateDelayWarnings() {
-  const wbwVal = Number(els.displayWbwInterval.value);
-  if (els.displayWbwInterval.value !== "" && Number.isFinite(wbwVal) && wbwVal >= 0 && wbwVal < 2500) {
-    els.wbwIntervalWarn.textContent =
-      `⚠️ Cảnh báo: Độ trễ dưới 2500 ms (hiện tại: ${Math.round(wbwVal)} ms) dễ gặp Discord rate limit (429). Bạn vẫn có thể lưu và sử dụng; hệ thống vẫn tự tôn trọng cooldown nếu Discord trả 429.`;
-    els.wbwIntervalWarn.classList.remove("hidden");
-  } else {
-    els.wbwIntervalWarn.textContent = "";
-    els.wbwIntervalWarn.classList.add("hidden");
-  }
-
-  const minVal = Number(els.timingMinInterval.value);
-  if (els.timingMinInterval.value !== "" && Number.isFinite(minVal) && minVal >= 0 && minVal < 2000) {
-    els.minIntervalWarn.textContent =
-      `⚠️ Cảnh báo: Khoảng cách dưới 2000 ms (hiện tại: ${Math.round(minVal)} ms) sẽ tắt giới hạn 10 req/phút và dễ bị Discord rate limit (429). Bạn vẫn có thể lưu và sử dụng bình thường.`;
-    els.minIntervalWarn.classList.remove("hidden");
-  } else {
-    els.minIntervalWarn.textContent = "";
-    els.minIntervalWarn.classList.add("hidden");
-  }
-}
-
 function buildPreviewText() {
   if (!config) return "La-la-la";
   const d = config.display;
-  const sampleLyrics = d.wordByWord.enabled
-    ? (d.wordByWord.style === "single" ? "La-la" : "La-la la...")
-    : "La-la-la";
+  const sampleLyrics = "La-la-la";
   const sampleNext = "Oh-oh-oh";
   const sampleTitle = "Midnight City (Remastered)";
   const sampleArtist = "M83";
@@ -267,26 +254,12 @@ function renderLiveState(state) {
     : 0;
   els.npProgressFill.style.width = `${pct}%`;
 
-  if (Array.isArray(state.activeWords) && state.activeWords.length > 0 && state.activeWordIndex >= 0) {
-    els.npCurrentLine.textContent = "";
-    state.activeWords.forEach((word, idx) => {
-      if (idx > 0) els.npCurrentLine.appendChild(document.createTextNode(" "));
-      const span = document.createElement("span");
-      span.textContent = word.text;
-      if (idx < state.activeWordIndex) {
-        span.className = "word-sung";
-      } else if (idx === state.activeWordIndex) {
-        span.className = "word-active";
-      } else {
-        span.className = "word-upcoming";
-      }
-      els.npCurrentLine.appendChild(span);
-    });
-  } else {
-    els.npCurrentLine.textContent = state.activeText || state.currentLine?.text || "Not available";
-  }
-
+  els.npCurrentLine.textContent = state.activeText || state.currentLine?.text || "Not available";
   els.npNextLine.textContent = state.nextLine?.text || "—";
+
+  els.syncTrackOffset.textContent = formatSignedMs(state.trackOffsetMs ?? 0);
+  els.syncAutoDelay.textContent = `${state.autoDelayMs ?? 0} ms`;
+  els.syncTotalLead.textContent = formatSignedMs(state.effectiveOffsetMs ?? 0);
 
   if (state.notice) {
     els.npNotice.textContent = state.notice;
@@ -337,7 +310,8 @@ function renderCache() {
     nameSpan.textContent = item.fileName.replace(/\.json$/i, "");
     const metaSpan = document.createElement("span");
     metaSpan.className = "cache-meta";
-    metaSpan.textContent = `${item.provider} • ${item.lineCount} lines`;
+    const offsetNote = item.offsetMs ? ` • ${formatSignedMs(item.offsetMs)}` : "";
+    metaSpan.textContent = `${item.provider} • ${item.lineCount} lines${offsetNote}`;
     left.append(nameSpan, metaSpan);
 
     const delBtn = document.createElement("button");
@@ -425,23 +399,6 @@ function bindEvents() {
     void persistPatch({ display: { clearOnPause: els.displayClearPause.checked } });
   });
 
-  els.displayWbwEnabled.addEventListener("change", () => {
-    const enabled = els.displayWbwEnabled.checked;
-    els.wbwPanel.classList.toggle("hidden", !enabled);
-    void persistPatch({ display: { wordByWord: { enabled } } });
-  });
-  els.displayWbwStyle.addEventListener("change", () => {
-    void persistPatch({ display: { wordByWord: { style: els.displayWbwStyle.value } } });
-  });
-  els.displayWbwInterval.addEventListener("input", updateDelayWarnings);
-  els.displayWbwInterval.addEventListener("change", () => {
-    updateDelayWarnings();
-    const val = Number(els.displayWbwInterval.value);
-    if (Number.isFinite(val)) {
-      void persistPatch({ display: { wordByWord: { intervalMs: Math.max(0, Math.round(val)) } } });
-    }
-  });
-
   els.displayTemplateEnabled.addEventListener("change", () => {
     const enabled = els.displayTemplateEnabled.checked;
     els.templatePanel.classList.toggle("hidden", !enabled);
@@ -473,6 +430,40 @@ function bindEvents() {
     const val = Number(els.timingMinInterval.value);
     if (Number.isFinite(val)) {
       void persistPatch({ timing: { minUpdateIntervalMs: Math.max(0, Math.round(val)) } });
+    }
+  });
+
+  document.querySelectorAll(".nudge-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const isReset = btn.getAttribute("data-reset") === "1";
+      const delta = Number(btn.getAttribute("data-delta"));
+      const body = isReset ? { offsetMs: 0 } : { deltaMs: delta };
+
+      const res = await fetch("/api/control/track-offset", {
+        method: "POST",
+        headers: apiHeaders(true),
+        body: JSON.stringify(body)
+      });
+      if (res.ok) {
+        void loadCache();
+      }
+    });
+  });
+
+  els.btnSnapNext.addEventListener("click", async () => {
+    const res = await fetch("/api/control/snap-next", {
+      method: "POST",
+      headers: apiHeaders(true),
+      body: JSON.stringify({})
+    });
+    if (res.ok) {
+      const result = await res.json();
+      if (result.ok) {
+        els.snapFeedback.textContent = `Đã khớp câu tiếp theo! Offset bài này: ${formatSignedMs(result.trackOffsetMs)} (đã lưu vào cache).`;
+        void loadCache();
+      } else {
+        els.snapFeedback.textContent = result.message || "Chưa có câu tiếp theo để khớp.";
+      }
     }
   });
 
@@ -541,11 +532,10 @@ function bindEvents() {
 
   els.btnRatelimitHelp.addEventListener("click", () => {
     showDialog(
-      "Discord Rate-Limit Protection",
-      "Discord strictly limits PATCH /users/@me/settings requests.\n\n" +
-      "• Min status interval (default 3500 ms) coalesces rapid consecutive lines automatically.\n" +
-      "• A rolling 60-second window caps updates at 10 requests/minute.\n" +
-      "• Discord x-ratelimit-* headers and 429 retry_after cooldowns are honored automatically with adaptive backoff."
+      "Timing & Discord Rate-Limit Protection",
+      "• Default Min status interval is 0 ms so every lyric line updates immediately on beat.\n" +
+      "• If you listen to fast rap songs that change lines every < 2 seconds, setting 2000–3500 ms enables the 10 req/min rolling protection.\n" +
+      "• Discord x-ratelimit-* headers and 429 retry_after cooldowns are always honored automatically."
     );
   });
 

@@ -2,9 +2,9 @@ import { ConfigStore } from "../config/store.js"
 import { SpotifyClient } from "../clients/spotify.js"
 import { DiscordStatusClient } from "../clients/discord.js"
 import { DiscordRateLimiter } from "./rateLimiter.js"
+import { SafeLyricCache } from "../lyrics/cache.js"
 import { LyricResolver } from "../lyrics/resolver.js"
-import { LyricDocument, LyricLine, LyricWord } from "../lyrics/types.js"
-import { chunkWordSteps, resolveKaraokeState } from "./lrc.js"
+import { LyricDocument, LyricLine } from "../lyrics/types.js"
 
 export interface EngineStateSnapshot {
     trackTitle: string
@@ -19,11 +19,13 @@ export interface EngineStateSnapshot {
     currentLine: LyricLine | null
     nextLine: LyricLine | null
     activeText: string
-    activeWords: LyricWord[]
-    activeWordIndex: number
     notice: string
     authorized: boolean
     cooldownSec: number
+    autoDelayMs: number
+    globalOffsetMs: number
+    trackOffsetMs: number
+    effectiveOffsetMs: number
 }
 
 export function formatClockSeconds(seconds: number): string {
@@ -39,15 +41,15 @@ export class LyricsSyncEngine {
     private readonly discord: DiscordStatusClient
     private readonly rateLimiter: DiscordRateLimiter
     private readonly resolver: LyricResolver
+    private readonly cache: SafeLyricCache
     private readonly now: () => number
 
     private polling: boolean = false
     private spotifyBlockedUntil: number = 0
     private doc: LyricDocument | null = null
     private sentLineTimes: Set<number> = new Set()
-    private sentStepKeys: Set<string> = new Set()
-    private lastSentStepKey: string = ""
     private latencySamples: number[] = []
+    private trackOffsetOverrides: Map<string, number> = new Map()
 
     public state: EngineStateSnapshot
 
@@ -57,6 +59,7 @@ export class LyricsSyncEngine {
         discord: DiscordStatusClient
         rateLimiter: DiscordRateLimiter
         resolver: LyricResolver
+        cache: SafeLyricCache
         now?: () => number
     }) {
         this.configStore = deps.configStore
@@ -64,8 +67,10 @@ export class LyricsSyncEngine {
         this.discord = deps.discord
         this.rateLimiter = deps.rateLimiter
         this.resolver = deps.resolver
+        this.cache = deps.cache
         this.now = deps.now ?? (() => Date.now())
 
+        const timing = this.computeTimingBreakdown(0)
         this.state = {
             trackTitle: "",
             trackArtist: "",
@@ -79,20 +84,56 @@ export class LyricsSyncEngine {
             currentLine: null,
             nextLine: null,
             activeText: "",
-            activeWords: [],
-            activeWordIndex: -1,
             notice: "",
             authorized: this.spotify.isAuthorized(),
-            cooldownSec: 0
+            cooldownSec: 0,
+            autoDelayMs: timing.autoDelayMs,
+            globalOffsetMs: timing.globalOffsetMs,
+            trackOffsetMs: 0,
+            effectiveOffsetMs: timing.effectiveOffsetMs
         }
     }
 
+    private computeTimingBreakdown(trackOffsetMs: number = this.state?.trackOffsetMs ?? 0): {
+        autoDelayMs: number
+        globalOffsetMs: number
+        trackOffsetMs: number
+        effectiveOffsetMs: number
+    } {
+        const { timing } = this.configStore.snapshot()
+        let autoDelayMs = 0
+        if (timing.autoOffset) {
+            if (this.latencySamples.length === 0) {
+                autoDelayMs = 350
+            } else {
+                const sum = this.latencySamples.reduce((acc, v) => acc + v, 0)
+                autoDelayMs = Math.round(sum / this.latencySamples.length) + 100
+            }
+        }
+        const globalOffsetMs = timing.offsetMs
+        const roundedTrackOffset = Math.round(trackOffsetMs)
+        return {
+            autoDelayMs,
+            globalOffsetMs,
+            trackOffsetMs: roundedTrackOffset,
+            effectiveOffsetMs: autoDelayMs + globalOffsetMs + roundedTrackOffset
+        }
+    }
+
+    private syncTimingFields(): void {
+        const timing = this.computeTimingBreakdown()
+        this.state.autoDelayMs = timing.autoDelayMs
+        this.state.globalOffsetMs = timing.globalOffsetMs
+        this.state.trackOffsetMs = timing.trackOffsetMs
+        this.state.effectiveOffsetMs = timing.effectiveOffsetMs
+    }
+
     public getSnapshot(): EngineStateSnapshot {
+        this.syncTimingFields()
         return {
             ...this.state,
             authorized: this.spotify.isAuthorized(),
-            cooldownSec: this.rateLimiter.remainingCooldownSec(),
-            activeWords: this.state.activeWords.map((w) => ({ ...w }))
+            cooldownSec: this.rateLimiter.remainingCooldownSec()
         }
     }
 
@@ -103,42 +144,68 @@ export class LyricsSyncEngine {
         if (this.latencySamples.length > limit) {
             this.latencySamples.length = limit
         }
-    }
-
-    private computeEffectiveOffsetMs(): number {
-        const { timing } = this.configStore.snapshot()
-        if (!timing.autoOffset) return timing.offsetMs
-        if (this.latencySamples.length === 0) return timing.offsetMs
-
-        const sum = this.latencySamples.reduce((acc, v) => acc + v, 0)
-        return Math.round(sum / this.latencySamples.length) + 100
+        this.syncTimingFields()
     }
 
     private resetTrackState(): void {
         this.sentLineTimes.clear()
-        this.sentStepKeys.clear()
-        this.lastSentStepKey = ""
         this.state.currentLine = null
         this.state.nextLine = null
         this.state.activeText = ""
-        this.state.activeWords = []
-        this.state.activeWordIndex = -1
+    }
+
+    public resyncCurrentPosition(): void {
+        this.sentLineTimes.clear()
+        this.syncTimingFields()
+        this.tick(0)
+    }
+
+    public setTrackOffset(offsetMs: number): number {
+        const rounded = Math.round(offsetMs)
+        this.state.trackOffsetMs = rounded
+        if (this.state.trackTitle && this.state.trackArtist) {
+            const key = `${this.state.trackTitle}\0${this.state.trackArtist}`
+            this.trackOffsetOverrides.set(key, rounded)
+            this.cache.setOffset(this.state.trackTitle, this.state.trackArtist, rounded)
+        }
+        this.resyncCurrentPosition()
+        return rounded
+    }
+
+    public adjustTrackOffset(deltaMs: number): number {
+        return this.setTrackOffset(this.state.trackOffsetMs + deltaMs)
+    }
+
+    public snapNextLineNow(): { ok: boolean; trackOffsetMs: number; message?: string } {
+        const upcoming = this.state.nextLine
+        if (!upcoming) {
+            return {
+                ok: false,
+                trackOffsetMs: this.state.trackOffsetMs,
+                message: "No upcoming lyric line available"
+            }
+        }
+
+        const { autoDelayMs, globalOffsetMs } = this.computeTimingBreakdown()
+        const newOffset = Math.round(upcoming.timeMs - this.state.progressMs - autoDelayMs - globalOffsetMs + 50)
+        this.setTrackOffset(newOffset)
+        return {
+            ok: true,
+            trackOffsetMs: newOffset
+        }
     }
 
     public handleSeek(progressMs: number): void {
-        const threshold = progressMs - 500
+        const effectiveOffset = this.computeTimingBreakdown().effectiveOffsetMs
+        const threshold = progressMs + effectiveOffset - 500
         for (const timeMs of Array.from(this.sentLineTimes)) {
             if (timeMs >= threshold) {
                 this.sentLineTimes.delete(timeMs)
             }
         }
-        this.sentStepKeys.clear()
-        this.lastSentStepKey = ""
         this.state.currentLine = null
         this.state.nextLine = null
         this.state.activeText = ""
-        this.state.activeWords = []
-        this.state.activeWordIndex = -1
     }
 
     public formatStatusText(lineText: string, lineTimeMs: number): string {
@@ -228,11 +295,16 @@ export class LyricsSyncEngine {
                 this.state.trackTitle = result.title.replace(/\s*\([^)]*\)\s*$/, "").trim() || result.title
                 this.state.trackArtist = result.artist
                 this.state.durationMs = result.durationMs
+                this.state.trackOffsetMs = 0
 
                 const resolved = await this.resolver.resolve(this.state.trackTitle, this.state.trackArtist)
                 this.doc = resolved.doc
                 this.state.hasLyrics = Boolean(resolved.doc && resolved.doc.lines.length > 0)
                 this.state.lyricsSource = resolved.source
+
+                const key = `${this.state.trackTitle}\0${this.state.trackArtist}`
+                this.state.trackOffsetMs = this.trackOffsetOverrides.get(key) ?? resolved.trackOffsetMs
+                this.syncTimingFields()
             }
         } finally {
             this.polling = false
@@ -249,6 +321,9 @@ export class LyricsSyncEngine {
         this.doc = resolved.doc
         this.state.hasLyrics = Boolean(resolved.doc && resolved.doc.lines.length > 0)
         this.state.lyricsSource = resolved.source
+        const key = `${this.state.trackTitle}\0${this.state.trackArtist}`
+        this.state.trackOffsetMs = this.trackOffsetOverrides.get(key) ?? resolved.trackOffsetMs
+        this.syncTimingFields()
         return this.state.hasLyrics
     }
 
@@ -270,6 +345,7 @@ export class LyricsSyncEngine {
             this.state.notice = ""
         }
         this.state.cooldownSec = this.rateLimiter.remainingCooldownSec()
+        this.syncTimingFields()
 
         const config = this.configStore.snapshot()
         const ended = this.state.durationMs > 0 && this.state.progressMs >= this.state.durationMs
@@ -283,9 +359,9 @@ export class LyricsSyncEngine {
         }
 
         const lines = this.doc.lines
-        const offsetMs = this.computeEffectiveOffsetMs()
-        const effectivePos = this.state.progressMs + offsetMs
+        const effectivePos = this.state.progressMs + this.state.effectiveOffsetMs
 
+        let matched = false
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i]
             const nextLine = lines[i + 1] ?? null
@@ -294,67 +370,29 @@ export class LyricsSyncEngine {
                 if (!line.text) continue
                 if (nextLine && nextLine.timeMs < effectivePos) continue
 
+                matched = true
                 this.state.nextLine = nextLine
                 this.state.currentLine = line
+                this.state.activeText = line.text
 
-                if (!config.display.wordByWord.enabled) {
-                    this.state.activeText = line.text
-                    this.state.activeWords = []
-                    this.state.activeWordIndex = -1
-
-                    const gap = config.timing.minUpdateIntervalMs
-                    if (
-                        config.auth.discordToken &&
-                        !this.sentLineTimes.has(line.timeMs) &&
-                        this.rateLimiter.canSend(gap, { enforceMinuteCap: gap >= 2000 })
-                    ) {
-                        this.sentLineTimes.add(line.timeMs)
-                        const statusText = this.formatStatusText(line.text, line.timeMs)
-                        void this.sendDiscordUpdate(statusText, config.auth.discordToken, config.display.emoji, config.timing.autoOffsetSamples)
-                    }
-                    break
-                }
-
-                const nextMs = nextLine ? nextLine.timeMs : null
-                const karaoke = resolveKaraokeState(line, nextMs, this.state.durationMs, effectivePos)
-                this.state.activeWords = karaoke.words
-                this.state.activeWordIndex = karaoke.activeIndex
-
-                const wordMinGap = config.display.wordByWord.intervalMs
-                const steps = chunkWordSteps(
-                    line,
-                    nextMs,
-                    this.state.durationMs,
-                    config.display.wordByWord.style,
-                    wordMinGap
-                )
-                if (steps.length === 0) break
-
-                let activeStep = steps[0]
-                for (let s = 0; s < steps.length; s++) {
-                    if (steps[s].timeMs <= effectivePos) {
-                        activeStep = steps[s]
-                    } else {
-                        break
-                    }
-                }
-
-                this.state.activeText = activeStep.text
-                const stepKey = `${line.timeMs}:${activeStep.timeMs}:${activeStep.text}`
-
+                const gap = config.timing.minUpdateIntervalMs
                 if (
                     config.auth.discordToken &&
-                    stepKey !== this.lastSentStepKey &&
-                    !this.sentStepKeys.has(stepKey) &&
-                    this.rateLimiter.canSend(wordMinGap, { enforceMinuteCap: wordMinGap >= 2000 })
+                    !this.sentLineTimes.has(line.timeMs) &&
+                    this.rateLimiter.canSend(gap, { enforceMinuteCap: gap >= 2000 })
                 ) {
-                    this.lastSentStepKey = stepKey
-                    this.sentStepKeys.add(stepKey)
-                    const statusText = this.formatStatusText(activeStep.text, line.timeMs)
+                    this.sentLineTimes.add(line.timeMs)
+                    const statusText = this.formatStatusText(line.text, line.timeMs)
                     void this.sendDiscordUpdate(statusText, config.auth.discordToken, config.display.emoji, config.timing.autoOffsetSamples)
                 }
                 break
             }
+        }
+
+        if (!matched) {
+            this.state.currentLine = null
+            this.state.activeText = ""
+            this.state.nextLine = lines.find((l) => Boolean(l.text) && l.timeMs >= effectivePos) ?? null
         }
     }
 

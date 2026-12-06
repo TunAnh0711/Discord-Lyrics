@@ -229,7 +229,7 @@ export class SpotifyClient {
                 title: item.name,
                 artist: item.artists[0].name,
                 durationMs: typeof item.duration_ms === "number" ? item.duration_ms : 0,
-                progressMs: (typeof json.progress_ms === "number" ? json.progress_ms : 0) + roundTripMs,
+                progressMs: (typeof json.progress_ms === "number" ? json.progress_ms : 0) + Math.round(roundTripMs / 2),
                 isPlaying: Boolean(json.is_playing),
                 roundTripMs
             }

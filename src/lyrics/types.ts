@@ -1,14 +1,8 @@
 export type ProviderId = "lrclib" | "netease" | "qqmusic"
 
-export interface LyricWord {
-    timeMs: number
-    text: string
-}
-
 export interface LyricLine {
     timeMs: number
     text: string
-    words?: LyricWord[]
 }
 
 export interface LyricDocument {
@@ -17,6 +11,7 @@ export interface LyricDocument {
 
 export interface CachedLyricDocument extends LyricDocument {
     provider: string
+    offsetMs?: number
 }
 
 export interface LyricProvider {

@@ -1,20 +1,12 @@
 import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 
-export type WordStyle = "accumulate" | "single"
-
 export interface AuthConfig {
     discordToken: string
     spotifyClientId: string
     spotifyClientSecret: string
     redirectUri: string
     refreshToken: string
-}
-
-export interface WordByWordConfig {
-    enabled: boolean
-    style: WordStyle
-    intervalMs: number
 }
 
 export interface DisplayConfig {
@@ -24,7 +16,6 @@ export interface DisplayConfig {
     emoji: string
     templateEnabled: boolean
     template: string
-    wordByWord: WordByWordConfig
 }
 
 export interface TimingConfig {
@@ -106,18 +97,13 @@ export class ConfigStore {
                 clearOnPause: true,
                 emoji: "🎶",
                 templateEnabled: false,
-                template: "[{timestamp}] {lyrics}",
-                wordByWord: {
-                    enabled: false,
-                    style: "accumulate",
-                    intervalMs: 3500
-                }
+                template: "[{timestamp}] {lyrics}"
             },
             timing: {
-                offsetMs: 500,
+                offsetMs: 0,
                 autoOffset: true,
                 autoOffsetSamples: 3,
-                minUpdateIntervalMs: 3500
+                minUpdateIntervalMs: 0
             },
             providers: {
                 lrclib: true,
@@ -134,10 +120,7 @@ export class ConfigStore {
     public snapshot(): AppConfig {
         return {
             auth: { ...this.current.auth },
-            display: {
-                ...this.current.display,
-                wordByWord: { ...this.current.display.wordByWord }
-            },
+            display: { ...this.current.display },
             timing: { ...this.current.timing },
             providers: { ...this.current.providers }
         }
@@ -229,32 +212,6 @@ export class ConfigStore {
                 if (this.current.display.template !== clipped) {
                     this.current.display.template = clipped
                     changed = true
-                }
-            }
-
-            if (isPlainRecord(display.wordByWord)) {
-                const wbw = display.wordByWord
-                const enabled = readBoolean(wbw, "enabled")
-                if (enabled !== undefined && this.current.display.wordByWord.enabled !== enabled) {
-                    this.current.display.wordByWord.enabled = enabled
-                    changed = true
-                }
-
-                const style = readString(wbw, "style")
-                if (style === "accumulate" || style === "single") {
-                    if (this.current.display.wordByWord.style !== style) {
-                        this.current.display.wordByWord.style = style
-                        changed = true
-                    }
-                }
-
-                const intervalMs = readFiniteNumber(wbw, "intervalMs")
-                if (intervalMs !== undefined) {
-                    const normalized = Math.max(0, Math.round(intervalMs))
-                    if (this.current.display.wordByWord.intervalMs !== normalized) {
-                        this.current.display.wordByWord.intervalMs = normalized
-                        changed = true
-                    }
                 }
             }
         }

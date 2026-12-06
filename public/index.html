@@ -12,7 +12,7 @@
       <header class="app-header">
         <div>
           <h1 class="app-title">Discord Lyrics Realtime</h1>
-          <p class="app-subtitle">Sync live Spotify lyrics to your Discord custom status safely.</p>
+          <p class="app-subtitle">Sync live Spotify lyrics to your Discord custom status with precision timing.</p>
         </div>
         <div class="header-badges">
           <span id="sse-badge" class="badge badge-warn">Connecting...</span>
@@ -52,6 +52,33 @@
               <span class="lyric-tag">Next</span>
               <span id="np-next-line" class="lyric-text">—</span>
             </div>
+          </div>
+
+          <div class="sync-tuner">
+            <div class="sync-tuner-top">
+              <div class="sync-readout">
+                <span>This song: <strong id="sync-track-offset">+0 ms</strong></span>
+                <span class="sep">•</span>
+                <span>Auto ping: <strong id="sync-auto-delay">~350 ms</strong></span>
+                <span class="sep">•</span>
+                <span>Total lead: <strong id="sync-total-lead">+350 ms</strong></span>
+              </div>
+              <button id="btn-snap-next" class="btn btn-primary" type="button">Khớp câu tiếp theo ngay</button>
+            </div>
+
+            <div class="nudge-row">
+              <button class="btn btn-subtle nudge-btn" type="button" data-delta="-1000">-1s</button>
+              <button class="btn btn-subtle nudge-btn" type="button" data-delta="-250">-250ms</button>
+              <button class="btn btn-subtle nudge-btn" type="button" data-delta="-100">-100ms</button>
+              <button class="btn btn-subtle nudge-btn" type="button" data-reset="1">Reset (0)</button>
+              <button class="btn btn-subtle nudge-btn" type="button" data-delta="100">+100ms</button>
+              <button class="btn btn-subtle nudge-btn" type="button" data-delta="250">+250ms</button>
+              <button class="btn btn-subtle nudge-btn" type="button" data-delta="1000">+1s</button>
+            </div>
+
+            <small id="snap-feedback" class="help-text">
+              Bấm <strong>Khớp câu tiếp theo ngay</strong> đúng lúc ca sĩ bắt đầu hát dòng Next để tự căn chuẩn cả bài (tự lưu riêng cho bài này). Dùng +ms nếu lời chạy chậm hơn nhạc, -ms nếu lời chạy sớm hơn nhạc.
+            </small>
           </div>
 
           <div id="np-notice" class="notice-banner hidden"></div>
@@ -111,7 +138,7 @@
 
         <section class="card">
           <h2 class="card-title">Display &amp; Nitro Emoji</h2>
-          <p class="card-desc">Customize your Discord status format, Nitro custom/animated emoji, and karaoke mode.</p>
+          <p class="card-desc">Customize your Discord status format and Nitro custom/animated emoji.</p>
 
           <div class="field-row">
             <label class="field-label" for="display-emoji">
@@ -137,33 +164,6 @@
               <input id="display-clear-pause" type="checkbox" />
               <span>Clear Discord status when paused or stopped</span>
             </label>
-            <label class="checkbox-row">
-              <input id="display-wbw-enabled" type="checkbox" />
-              <span>Word-by-word lyrics mode (karaoke / progressive)</span>
-            </label>
-          </div>
-
-          <div id="wbw-panel" class="sub-card hidden">
-            <div class="field-row">
-              <label class="field-label" for="display-wbw-style">Display style</label>
-              <div class="field-control">
-                <select id="display-wbw-style" class="input">
-                  <option value="accumulate">Accumulate — build up words</option>
-                  <option value="single">Single — current word/phrase only</option>
-                </select>
-              </div>
-            </div>
-            <div class="field-row">
-              <label class="field-label" for="display-wbw-interval">Update pace (ms)</label>
-              <div class="field-control">
-                <div class="inline-row">
-                  <input id="display-wbw-interval" class="input input-num" type="number" min="0" step="100" />
-                  <span class="help-text">ms (unlimited; ≥ 2500 ms recommended)</span>
-                </div>
-                <small class="help-text">Discord status updates are paced by this gap, while Now Playing highlights every word at 100 ms.</small>
-                <div id="wbw-interval-warn" class="warn-inline hidden"></div>
-              </div>
-            </div>
           </div>
 
           <div class="field-row">
@@ -198,16 +198,17 @@
         </section>
 
         <section class="card">
-          <h2 class="card-title">Timing &amp; Rate-Limit Protection</h2>
-          <p class="card-desc">Fine-tune sync timing while protecting your Discord account from 429 rate limits.</p>
+          <h2 class="card-title">Timing &amp; Sync Calibration</h2>
+          <p class="card-desc">Fine-tune global sync offset and optional Discord rate-limit pacing.</p>
 
           <div class="field-row">
             <label class="field-label" for="timing-offset">Sync offset (ms)</label>
             <div class="field-control">
               <div class="inline-row">
                 <input id="timing-offset" class="input input-num" type="number" step="50" />
-                <span class="help-text">ms (positive = earlier, negative = later)</span>
+                <span class="help-text">ms</span>
               </div>
+              <small class="help-text">Global fine-tune added on top of Auto-Offset (+ = lời hiện sớm hơn, - = lời hiện chậm hơn).</small>
             </div>
           </div>
 
@@ -236,7 +237,7 @@
             <div class="field-control">
               <div class="inline-row">
                 <input id="timing-min-interval" class="input input-num" type="number" min="0" step="100" />
-                <span class="help-text">ms (unlimited; ≥ 2000 ms keeps 10 req/min protection active)</span>
+                <span class="help-text">ms (0 ms = khớp đúng từng câu; ≥ 2000 ms bật chống 429 cho nhạc rap nhanh)</span>
               </div>
               <div id="min-interval-warn" class="warn-inline hidden"></div>
             </div>

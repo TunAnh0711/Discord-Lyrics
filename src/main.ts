@@ -56,7 +56,8 @@ const engine = new LyricsSyncEngine({
     spotify,
     discord,
     rateLimiter,
-    resolver
+    resolver,
+    cache
 })
 
 void spotify.refreshAccessToken().finally(() => {
@@ -65,7 +66,7 @@ void spotify.refreshAccessToken().finally(() => {
 
 const pollTimer = setInterval(() => {
     void engine.pollSpotify()
-}, 5000)
+}, 3000)
 
 let lastTickAt = Date.now()
 let lastConsoleOutput = ""
@@ -78,6 +79,7 @@ const tickTimer = setInterval(() => {
     engine.tick(delta)
 
     const snap = engine.getSnapshot()
+    const fmtMs = (v: number): string => (v >= 0 ? `+${v}` : `${v}`)
     const rendered = [
         "",
         `  Track   : ${snap.trackTitle || "Not listening"}`,
@@ -85,6 +87,7 @@ const tickTimer = setInterval(() => {
         `  Time    : ${formatClockSeconds(Math.round(snap.progressMs / 1000))} / ${formatClockSeconds(Math.round(snap.durationMs / 1000))}`,
         `  Lyric   : ${snap.activeText || snap.currentLine?.text || "Not available"}`,
         `  Source  : ${snap.lyricsSource}`,
+        `  Offset  : ${fmtMs(snap.effectiveOffsetMs)} ms (track ${fmtMs(snap.trackOffsetMs)} ms)`,
         snap.paused ? "  Sync    : Paused" : null,
         snap.notice ? `  Notice  : ${snap.notice}` : null,
         `  Panel   : http://127.0.0.1:${Number(process.env.PORT) || 8686}`,

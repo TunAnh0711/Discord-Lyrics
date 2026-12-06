@@ -2,13 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 
 import { parseDiscordEmoji } from "../dist/core/emoji.js"
-import {
-    decodeHtmlEntities,
-    parseLrcDocument,
-    deriveWordTimings,
-    chunkWordSteps,
-    resolveKaraokeState
-} from "../dist/core/lrc.js"
+import { decodeHtmlEntities, parseLrcDocument } from "../dist/core/lrc.js"
 
 test("parseDiscordEmoji parses Unicode, fallback, static/animated tags, shorthands, CDN URLs, and raw snowflakes", () => {
     assert.deepEqual(parseDiscordEmoji(""), {
@@ -59,7 +53,7 @@ test("decodeHtmlEntities decodes named, decimal, and hex entities", () => {
     assert.equal(decodeHtmlEntities("Rock &amp; Roll &#39;n&#x27; &quot;Soul&quot;"), "Rock & Roll 'n' \"Soul\"")
 })
 
-test("parseLrcDocument normalizes fractional seconds, multi-timestamps, enhanced word tags, and sorting", () => {
+test("parseLrcDocument normalizes fractional seconds, multi-timestamps, strips inline tags, and sorts", () => {
     const raw = [
         "[ar:Artist]",
         "[ti:Title]",
@@ -76,34 +70,18 @@ test("parseLrcDocument normalizes fractional seconds, multi-timestamps, enhanced
     assert.deepEqual(doc.lines[1], { timeMs: 5050, text: "Fifty ms & more" })
     assert.deepEqual(doc.lines[2], { timeMs: 10500, text: "Half second" })
     assert.deepEqual(doc.lines[3], { timeMs: 20250, text: "Chorus" })
-    assert.equal(doc.lines[4].text, "Hello world")
-    assert.deepEqual(doc.lines[4].words, [
-        { timeMs: 25000, text: "Hello" },
-        { timeMs: 25600, text: "world" }
-    ])
+    assert.deepEqual(doc.lines[4], { timeMs: 25000, text: "Hello world" })
 })
 
-test("deriveWordTimings, chunkWordSteps, and resolveKaraokeState pace words cleanly", () => {
-    const line = { timeMs: 10000, text: "One two three four five six" }
-    const words = deriveWordTimings(line, 18000, 180000)
-    assert.equal(words.length, 6)
-    assert.equal(words[0].timeMs, 10000)
-    assert.ok(words[5].timeMs < 18000)
+test("parseLrcDocument applies [offset:+500] and [offset:-300] header tags", () => {
+    const earlier = parseLrcDocument("[offset:+500]\n[00:00.30]Intro\n[00:05.00]Verse")
+    assert.deepEqual(earlier.lines, [
+        { timeMs: 0, text: "Intro" },
+        { timeMs: 4500, text: "Verse" }
+    ])
 
-    const acc = chunkWordSteps(line, 18000, 180000, "accumulate", 1500)
-    assert.ok(acc.length >= 2)
-    assert.equal(acc[acc.length - 1].text, line.text)
-    for (let i = 1; i < acc.length; i++) {
-        assert.ok(acc[i].timeMs - acc[i - 1].timeMs >= 1500)
-    }
-
-    const single = chunkWordSteps(line, 18000, 180000, "single", 1500)
-    assert.equal(single.map((s) => s.text).join(" "), line.text)
-
-    const zeroGap = chunkWordSteps(line, 18000, 180000, "single", 0)
-    assert.equal(zeroGap.length, 6)
-    assert.deepEqual(zeroGap.map((s) => s.text), ["One", "two", "three", "four", "five", "six"])
-
-    const karaoke = resolveKaraokeState(line, 18000, 180000, words[2].timeMs + 5)
-    assert.equal(karaoke.activeIndex, 2)
+    const later = parseLrcDocument("[offset:-300]\n[00:02.00]Verse")
+    assert.deepEqual(later.lines, [
+        { timeMs: 2300, text: "Verse" }
+    ])
 })
